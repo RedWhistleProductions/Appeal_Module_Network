@@ -1,0 +1,154 @@
+// Run the SAME script on host and clients. The server alone owns the state.
+Add_Dynamic_Module Network Appeal_SDL2_Network
+Print "NETWORK_GAME_PROTOCOL"
+Print (Network Game_Version)
+Print "Enter Server or Client:"
+Read_Line Game_Role Game_Read
+Print "Server TCP port (clients must match the host):"
+Read_Line Game_Port Game_Read
+Print "LAN join code:"
+Read_Line Game_Code Game_Read
+If Var Game_Role == "Server"
+{
+    Print "Local shared .Appeal script path (or blank):"
+    Read_Line Game_Publish Game_Read
+    Print "Server test duration in seconds (0 = run until Ctrl+C):"
+    Read_Line Game_Seconds Game_Read
+    Set_Var Game_OK (Network Game_Host Var Game_Port Var Game_Code)
+    If Var Game_OK != 1 { Print (Network Game_Value Error) Done }
+    If Var Game_Publish != ""
+    {
+        If (Network Game_Publish_Script Shared Var Game_Publish) != 1 { Print (Network Game_Value Error) Network Game_Close Done }
+    }
+    Add_Dynamic_Module Storage Appeal_SQLite_Storage
+    Storage Open_Memory Game_State
+    Storage Use Game_State
+    Storage Execute_SQL "CREATE TABLE Players (ID TEXT PRIMARY KEY, X INTEGER NOT NULL); CREATE TABLE Request (ID TEXT PRIMARY KEY, ClientID TEXT NOT NULL); INSERT INTO Request VALUES ('Join','');"
+    Set_Var Game_Start (Clock_Milliseconds)
+    Set_Var Game_Running 1
+    Print "Server LAN endpoint (use its IP and port on each client):"
+    Print (Network Game_Value Server_Endpoint)
+    Print "All detected endpoints:"
+    Print (Network Game_Value Server_Endpoints)
+    Print "GAME_SERVER_READY"
+    Loop While Var Game_Running == 1
+    {
+        If (Network Game_Wait 16) == 1
+        {
+            Set_Var Game_Event (Network Game_Value Kind)
+            Set_Var Game_ID (Network Game_Value Client)
+            If Var Game_Event == "Join"
+            {
+                Storage Set_Field Request ID Join ClientID Var Game_ID
+                Storage Execute_SQL "INSERT INTO Players(ID,X) SELECT ClientID,0 FROM Request WHERE ID='Join';"
+                Print "GAME_PLAYER_JOIN"
+                Print Var Game_ID
+                Set_Var Game_Sent (Network Game_Send_Update Var Game_ID "0")
+            }
+            If Var Game_Event == "Input"
+            {
+                Set_Var Game_Input (Network Game_Value Payload)
+                Set_Var Game_X (Add 0 (Storage Get_Field Players ID Var Game_ID X))
+                // Allow only one validated step per input. Never accept client coordinates.
+                If Var Game_Input == "RIGHT" { Set_Var Game_X (Add Var Game_X 1) }
+                If Var Game_Input == "LEFT" { Set_Var Game_X (Subtract Var Game_X 1) }
+                If Var Game_X > 10 { Set_Var Game_X 10 }
+                If Var Game_X < -10 { Set_Var Game_X -10 }
+                Storage Set_Field Players ID Var Game_ID X Var Game_X
+                If (Network Game_Send_Update Var Game_ID Var Game_X) != 1 { Print "GAME_UPDATE_QUEUE_ERROR" Print (Network Game_Value Error) }
+                Print "GAME_SERVER_UPDATE"
+                Print Var Game_ID
+                Print Var Game_X
+            }
+            If Var Game_Event == "Leave"
+            {
+                Print "GAME_PLAYER_LEAVE"
+                Print Var Game_ID
+            }
+        }
+        If Var Game_Seconds > 0
+        {
+            If (Subtract (Clock_Milliseconds) Var Game_Start) >= (Multiply Var Game_Seconds 1000) { Set_Var Game_Running 0 }
+        }
+    }
+    Network Game_Close
+    Print "GAME_SERVER_STOPPED"
+    Done
+}
+If Var Game_Role == "Client"
+{
+    Print "Server IPv4:"
+    Read_Line Game_Host Game_Read
+    Print "Download shared script to a new local .Appeal path (or blank):"
+    Read_Line Game_Download Game_Read
+    If (Network Game_Join Var Game_Host Var Game_Port Var Game_Code) != 1 { Print (Network Game_Value Error) Done }
+    Set_Var Game_Waiting 1
+    Set_Var Game_Start (Clock_Milliseconds)
+    Loop While Var Game_Waiting == 1
+    {
+        If (Network Game_Wait 50) == 1
+        {
+            If (Network Game_Value Kind) == "Connected" { Print "GAME_CLIENT_CONNECTED" Print (Network Game_Value Local_ID) }
+            If (Network Game_Value Kind) == "Update" { Set_Var Game_Waiting 0 Set_Var Game_X (Network Game_Value Payload) }
+            If (Network Game_Value Kind) == "Disconnected" { Print (Network Game_Value Error) Network Game_Close Done }
+        }
+        If (Subtract (Clock_Milliseconds) Var Game_Start) > 10000 { Print "GAME_CONNECT_TIMEOUT" Network Game_Close Done }
+    }
+    If Var Game_Download != ""
+    {
+        If (Network Game_Request_Script Shared) != 1 { Print (Network Game_Value Error) Network Game_Close Done }
+        Set_Var Game_Waiting 1
+        Set_Var Game_Start (Clock_Milliseconds)
+        Loop While Var Game_Waiting == 1
+        {
+            If (Network Game_Wait 50) == 1
+            {
+                If (Network Game_Value Kind) == "Script"
+                {
+                    Print "GAME_SCRIPT_SAVE"
+                    Print (Network Game_Save_Script Var Game_Download)
+                    // Download is explicit, but NEVER execute network text automatically.
+                    Set_Var Game_Waiting 0
+                }
+                If (Network Game_Value Kind) == "ScriptMissing" { Print "GAME_SCRIPT_MISSING" Set_Var Game_Waiting 0 }
+                If (Network Game_Value Kind) == "Disconnected" { Print (Network Game_Value Error) Network Game_Close Done }
+            }
+            If (Subtract (Clock_Milliseconds) Var Game_Start) > 10000 { Print "GAME_SCRIPT_TIMEOUT" Network Game_Close Done }
+        }
+    }
+    Print "GAME_CLIENT_READY"
+    Print Var Game_X
+    Print "Type RIGHT or LEFT; Quit disconnects."
+    Set_Var Game_Running 1
+    Loop While Var Game_Running == 1
+    {
+        Read_Line Game_Input Game_Read
+        If Var Game_Read == 0 { Set_Var Game_Running 0 }
+        If Var Game_Input == "Quit" { Set_Var Game_Running 0 }
+        If Var Game_Running == 1
+        {
+            If (Network Game_Send_Input Var Game_Input) != 1 { Print (Network Game_Value Error) Network Game_Close Done }
+            Set_Var Game_Waiting 1
+            Set_Var Game_Start (Clock_Milliseconds)
+            Loop While Var Game_Waiting == 1
+            {
+                If (Network Game_Wait 50) == 1
+                {
+                    If (Network Game_Value Kind) == "Update"
+                    {
+                        Print "GAME_CLIENT_UPDATE"
+                        Print (Network Game_Value Payload)
+                        Set_Var Game_Waiting 0
+                    }
+                    If (Network Game_Value Kind) == "Disconnected" { Print (Network Game_Value Error) Network Game_Close Done }
+                }
+                If (Subtract (Clock_Milliseconds) Var Game_Start) > 10000 { Print "GAME_UPDATE_TIMEOUT" Network Game_Close Done }
+            }
+        }
+    }
+    Network Game_Close
+    Print "GAME_CLIENT_STOPPED"
+    Done
+}
+Print "Choose Server or Client"
+Done

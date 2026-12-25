@@ -36,3 +36,6 @@ plugin repositories, build a combined test bundle with:
 ## HTTPS HTML serving
 
 The SDL2 plugin supports HTTPS using Mbed TLS and configured PEM credentials. See [HTTPS setup, APIs, build, and tests](Docs/HTTPS.md). Existing HTTP is retained; endpoints can be disabled for HTTPS-only use.
+
+## Server-authoritative multiplayer and script serving
+See [Game protocol v1](Docs/Multiplayer.md) for the new script-facing host/client APIs and same-script example.
